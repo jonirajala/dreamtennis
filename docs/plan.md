@@ -1,0 +1,64 @@
+# Plan
+
+Goal: an agent that plays Game Boy Tennis against the built-in computer opponent, learned the Dreamer 4 way: a
+world model from recorded play, a policy that first imitates the human and is then improved inside the model's
+dreams. One task (win the point), one local 8 GB GPU.
+
+Status (2026-11-30): **everything is built and tested; a pilot on random play has trained (below). Waiting for the
+human to record play.** No human data exists yet.
+
+## What is new against yari's Stage 1 (each for a stated reason)
+| change | reason |
+|---|---|
+| The world is a Game Boy game in an emulator, not a MuJoCo scene | the point of the project |
+| Actions are six buttons, each a two-way choice (pressed / released) | the paper's binary keyboard keys; Stage 1 had 21 bins per joint. Same head code, `action_bins: 2` |
+| Frames are grey, 72 x 80 (the screen at half size), shown to the model as three equal channels | the screen is 144 x 160 in four greys; at 64 x 64 the ball was 1-2 pixels. Patch 8 gives 90 patch tokens (Stage 1: 64) |
+| Reward is +1 / -1 per point, read from the console's memory | the game's own score |
+| Demonstrations are a human's play; the random player replaces the explorer | no scripted expert exists |
+| Training windows run across points (a pack joins the points of a match) | the agent plays whole matches, so its context also runs across points |
+| Latents of long sequences are encoded in chunks with the needed history | a match is thousands of frames; Stage 1's episodes were 150 |
+| No trackio / W&B, no multi-GPU | `scripts/check.py` draws the curves from the run's metrics file |
+
+Everything else (tokenizer, shortcut-forcing dynamics, agent token, multi-token heads, PMPO imagination training,
+sizes, optimiser, schedule) is Stage 1's code unchanged: `configs/dreamer.yaml`.
+
+## Gates
+1. **Data**: every episode replays bit-exactly; the human looks at `checks/report_<name>.png` and the video.
+2. **Tokenizer**: in `checks/tokenizer_<run>.png` the ball is drawn in the reconstructions; `ball_error` clearly
+   below `ball_error_if_missing`.
+3. **Dream**: in `checks/dream_<run>.mp4` the imagined play follows the buttons (the player moves as pressed, the
+   ball flies on) for the 2.8 s shown; `dream_mae` below `still_mae`.
+4. **Agent** (the gate of the project): over 200 points against the level the human recorded on
+   (`scripts/eval.py`), the agent after imagination training wins more points than it loses, and more than the
+   imitation-only agent (after the agent phase) did.
+
+If a gate fails: more data or more training first.
+
+## Order of work (👁 = the human looks before continuing)
+1. **Record play**: `./run python scripts/play.py` (arrows move, X = A, Z = B, P pauses, Esc stops and saves).
+   - Pick one level and stay on it (`--level 2` etc.; default 1). The level is not visible on the court, so mixed
+     levels would make the opponent unpredictable for the model.
+   - First sitting: 10 minutes, then step 2, to see that the recording is right before spending hours.
+   - Target: **at least 3 hours** in all (about 215,000 steps), over as many sittings as you like; sittings are
+     appended. More is better: this is the only source of good play. Stage 1 trained on 400,000 frames.
+   - Play to win, but normal mistakes are useful: they show the model what losing a point looks like.
+2. 👁 **Report**: `./run python scripts/report.py human` writes `checks/report_human.png` and
+   `checks/episodes_human.mp4`, and replays every point.
+3. **Random play** for coverage (2 minutes): `./run python scripts/collect.py --name random --steps 100000 --level <L>`
+4. 👁 **Report of both, then pack**: `./run python scripts/report.py human random --name train`,
+   `./run python scripts/pack.py tennis human random`
+5. **Train** run `t1`, each phase `./run python scripts/train.py <phase> --run t1 --pack tennis --steps <n>`:
+   tokenizer 40,000; dynamics 200,000; agent 60,000; imagination 6,000 (time estimates below).
+   👁 after each phase: `./run python scripts/check.py --run t1 --pack tennis`, and after the dynamics also
+   `./run python scripts/dream.py --run t1 --pack tennis` to play inside the dream.
+6. **Evaluate**: `./run python scripts/eval.py --run t1 --level <L>` after the agent phase (imitation only) and
+   again after imagination; `./run python scripts/watch.py --run t1 --level <L>` to watch it live.
+
+## Checks made so far
+PILOT_RESULTS
+
+## Known limits
+- No sound in the play window.
+- Tie-breaks have not been seen (docs/game.md).
+- The player's winning transitions of the score are tested on the scoring function only, not on the real game.
+- The play window was opened on this machine's screen and paced, but nobody has yet played a point by hand in it.

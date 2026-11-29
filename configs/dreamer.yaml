@@ -1,0 +1,57 @@
+# Dreamer 4 for Game Boy Tennis. Structure and objectives follow the paper; sizes are those of the 2D stacking model
+# (yari Stage 1), which trains on one 8 GB GPU. Values the paper states are marked (paper); the rest are our choices.
+tokenizer:
+  image_size: [72, 80]   # the 144 x 160 screen at half size
+  patch: 8               # 90 patch tokens per frame
+  dim: 256
+  depth: 8               # encoder and decoder each
+  heads: 4
+  latents: 16            # bottleneck N_b x D_b = 16 x 16
+  latent_dim: 16
+  softcap: 50.0
+  time_every: 4          # a time layer every 4th layer (paper)
+  context: 16            # frames each frame can attend to, itself included
+  mask_max: 0.9          # patch drop probability p ~ U(0, 0.9) (paper)
+  lpips_weight: 0.2      # (paper)
+  checkpoint: false      # activation checkpointing: same maths, less memory, slower
+dynamics:
+  n_z: 8                 # bottleneck reshaped to 8 spatial tokens x 32 channels
+  dim: 384
+  depth: 12
+  heads: 6
+  kv_heads: 2            # GQA (paper)
+  softcap: 50.0
+  time_every: 4
+  context: 16            # 0.8 s of play
+  registers: 4
+  k_max: 64              # finest step d_min = 1/64
+  sample_steps: 4        # K = 4 at inference (paper)
+  ctx_noise: 0.1         # context frames get this much noise at inference (paper: "slightly corrupt the past inputs")
+  separate_images: 0.3   # share of sequences trained as independent images (paper)
+  checkpoint: false
+agent:
+  tasks: 1               # one task: win the point
+  mtp: 8                 # multi-token prediction length L (paper)
+  action_bins: 2         # per button: released, pressed (the paper's binary keys)
+  head_hidden: 512
+imagination:
+  context: 8             # dataset frames each rollout starts from
+  horizon: 16
+  gamma: 0.997           # (paper)
+  lambda: 0.95           # Dreamer 3's value; not stated in the Dreamer 4 paper
+  alpha: 0.5             # PMPO balance (paper)
+  beta: 0.3              # PMPO prior KL (paper)
+train:
+  lr: 3.0e-4
+  weight_decay: 0.01
+  warmup: 1000
+  schedule: wsd          # warmup-stable-decay: linear to 0 over the last decay_fraction; or constant
+  decay_fraction: 0.2
+  grad_clip: 1.0
+  batch:                 # sequences per update
+    tokenizer: 8
+    dynamics: 32
+    agent: 32
+    imagination: 256
+  lengths: [16, 32]      # short and long batch lengths, alternated (paper); long every `long_every` steps
+  long_every: 4

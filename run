@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Run a tool from the project's venv: ./run python scripts/x.py, ./run pytest
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONWARNINGS="ignore:Python 3.10 reaches end-of-life"  # rerun-sdk notice
+export DREAMTENNIS_DATA=${DREAMTENNIS_DATA:-/data/dreamtennis}
+export TRACKIO_DIR=${TRACKIO_DIR:-$DREAMTENNIS_DATA/trackio}  # training curves (local dashboard)
+export TORCH_HOME=${TORCH_HOME:-$DREAMTENNIS_DATA/cache/torch}  # pretrained weights (LPIPS backbone)
+export PYGAME_HIDE_SUPPORT_PROMPT=1
+export PYTHONPATH="$(cd "$(dirname "$0")" && pwd)${PYTHONPATH:+:$PYTHONPATH}"
+exec "$DREAMTENNIS_DATA"/venv/bin/"$1" "${@:2}"

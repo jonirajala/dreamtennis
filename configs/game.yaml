@@ -1,0 +1,15 @@
+# Game Boy Tennis as the model plays it.
+rom: roms/tennis.gb
+frame_skip: 3            # emulator frames per step: 59.7 / 3 = 19.9 steps per second (Dreamer 4 plays at 20)
+level: 1                 # computer opponent, 1 (easiest) to 4
+boot:                    # power-on to the first serve, in emulator frames
+  title: 200             # START on the title screen (1 PLAYER)
+  level_step: 16         # the level menu is up two of these after START; then one DOWN press per step moves its cursor
+  idle_max: 60           # a reset waits 0 .. idle_max - 1 extra frames (drawn from its seed) on the level menu
+  level: 320             # START on the level menu (plus the idle frames)
+  court: 440             # START on the scoreboard (plus the idle frames)
+  ready: 818             # the court is shown and the player answers the buttons (plus the idle frames)
+max_point_steps: 2400    # a point still open after 2 minutes is cut (an idle player never serves)
+random:                  # the random player: each button is pressed and released at random, per step
+  press: [0.08, 0.08, 0.08, 0.08, 0.08, 0.02]    # chance that a released button is pressed (up down left right a b)
+  release: [0.15, 0.15, 0.15, 0.15, 0.5, 0.5]    # chance that a pressed button is released
