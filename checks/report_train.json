@@ -1,0 +1,60 @@
+{
+ "all": {
+  "episodes": 1492,
+  "steps": 316237,
+  "minutes": 264.7,
+  "points_won": 345,
+  "points_lost": 1143,
+  "cut": 4,
+  "held": {
+   "up": 0.15,
+   "down": 0.12,
+   "left": 0.174,
+   "right": 0.175,
+   "a": 0.102,
+   "b": 0.038
+  },
+  "no_button": 0.448,
+  "ball_on_screen": 0.943
+ },
+ "human": {
+  "episodes": 764,
+  "steps": 196117,
+  "minutes": 164.2,
+  "points_won": 326,
+  "points_lost": 434,
+  "cut": 4,
+  "held": {
+   "up": 0.104,
+   "down": 0.05,
+   "left": 0.141,
+   "right": 0.145,
+   "a": 0.079,
+   "b": 0.037
+  },
+  "no_button": 0.573,
+  "ball_on_screen": 0.957
+ },
+ "random": {
+  "episodes": 728,
+  "steps": 120120,
+  "minutes": 100.6,
+  "points_won": 19,
+  "points_lost": 709,
+  "cut": 0,
+  "held": {
+   "up": 0.225,
+   "down": 0.233,
+   "left": 0.229,
+   "right": 0.225,
+   "a": 0.138,
+   "b": 0.04
+  },
+  "no_button": 0.245,
+  "ball_on_screen": 0.92
+ },
+ "replay": {
+  "episodes": 1492,
+  "mismatches": []
+ }
+}

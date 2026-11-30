@@ -1,6 +1,7 @@
 """Data packing, window sampling and the Dreamer pipeline on real play: each test states the property it checks."""
 import copy
 import json
+import shutil
 
 import numpy as np
 import pytest
@@ -354,6 +355,41 @@ def test_resume_equals_an_uninterrupted_run(data, tmp_path, phase):
         fa, fb = (flat(torch.load(r / f"{name}.pt")["model"]) for r in (straight, split))
         assert fa.keys() == fb.keys() and all(torch.equal(fa[k], fb[k]) for k in fa), name
     assert torch.load(split / f"{phase}.state.pt", weights_only=False)["step"] == 6
+
+
+def test_until_flat_decays_when_the_held_out_loss_stops_falling_and_resumes_exactly(data, tmp_path):
+    """With a gain no loss can make, the first validation sets the best value and the next two (patience) fail: the
+    stable part ends at update 6 and the decay takes the run to 6 / (1 - 0.2) = 8 updates, far below the limit."""
+    cfg = tiny_cfg()
+    cfg["train"].update(schedule="wsd", decay_fraction=0.2, warmup=1, keep_every=3,
+                        flat={"patience": 2, "min_gain": 0.99})
+    w, v = Windows(data[0] / "train"), Windows(data[0] / "val")
+    straight, split = tmp_path / "straight", tmp_path / "split"
+    straight.mkdir(), split.mkdir()
+    kwargs = dict(steps=100, device=CPU, val_windows=v, val_every=2, val_batches=1, until_flat=True, log_every=1)
+    torch.manual_seed(0)
+    train("tokenizer", cfg, w, straight, **kwargs)
+    state = lambda f: torch.load(f, weights_only=False)
+    assert state(straight / "tokenizer.state.pt")["step"] == 8
+    stable = state(straight / "tokenizer.state.stable.pt")
+    assert stable["step"] == 6 and stable["plan"]["flat"] is False and stable["plan"]["bad"] == 0
+    rows = [json.loads(line) for line in (straight / "metrics.jsonl").read_text().splitlines()]
+    lr = {r["step"]: r["lr"] for r in rows if "lr" in r}
+    full = cfg["train"]["lr"]
+    assert sorted(lr) == list(range(8)) and all(lr[i] == full for i in range(6))
+    assert lr[6] == pytest.approx(full) and lr[7] == pytest.approx(full / 2)  # linear to 0 at update 8
+    # Killed after update 3 and resumed with the same limit: the same weights.
+    shutil.copy(straight / "tokenizer.state.3.pt", split / "tokenizer.state.pt")
+    torch.manual_seed(99)
+    train("tokenizer", cfg, w, split, resume=True, **kwargs)
+    a, b = (torch.load(r / "tokenizer.pt")["model"] for r in (straight, split))
+    assert all(torch.equal(a[k], b[k]) for k in a)
+    # A loss that keeps gaining never stops early: the limit ends the run.
+    cfg["train"]["flat"] = {"patience": 2, "min_gain": -1e9}
+    limit = tmp_path / "limit"
+    limit.mkdir()
+    train("tokenizer", cfg, w, limit, **{**kwargs, "steps": 10})
+    assert state(limit / "tokenizer.state.pt")["step"] == 10
 
 
 def test_validation_is_repeatable_and_does_not_change_training(data, tmp_path):

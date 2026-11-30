@@ -24,11 +24,15 @@ def main():
     p.add_argument("phase", choices=PHASES)
     p.add_argument("--run", required=True)
     p.add_argument("--pack", required=True)
-    p.add_argument("--steps", type=int, required=True, help="total updates for this phase")
+    p.add_argument("--steps", type=int, required=True, help="total updates for this phase (with --until-flat: at most)")
+    p.add_argument("--until-flat", action="store_true",
+                   help="train until the held-out loss stops falling, then decay (not for imagination)")
     p.add_argument("--resume", action="store_true", help="continue from run/<phase>.state.pt")
     p.add_argument("--val-every", type=int, default=500)
     p.add_argument("--config", default=str(ROOT / "configs" / "dreamer.yaml"))
     args = p.parse_args()
+    if args.until_flat and args.phase == "imagination":
+        raise SystemExit("imagination training has no held-out loss to judge by: give it --steps")
 
     run = DATA / "runs" / args.run
     run.mkdir(parents=True, exist_ok=True)
@@ -46,7 +50,8 @@ def main():
         windows = [Windows(p, latents=cached_latents(cfg, run, p, device)) for p in packs]
     cfg = yaml.safe_load((run / "dreamer.yaml").read_text())  # a run always uses its own copy of the config
     train(args.phase, cfg, windows[0], run, args.steps, device, loss_net, resume=args.resume,
-          val_windows=windows[1], val_every=args.val_every)
+          val_windows=windows[1], val_every=args.val_every, until_flat=args.until_flat,
+          val_batches=4 if args.phase == "imagination" else 16)
     print(run / f"{args.phase}.pt")
 
 

@@ -1,0 +1,42 @@
+{
+ "all": {
+  "episodes": 570,
+  "steps": 143892,
+  "minutes": 120.5,
+  "points_won": 252,
+  "points_lost": 315,
+  "cut": 3,
+  "held": {
+   "up": 0.101,
+   "down": 0.05,
+   "left": 0.137,
+   "right": 0.142,
+   "a": 0.084,
+   "b": 0.034
+  },
+  "no_button": 0.576,
+  "ball_on_screen": 0.954
+ },
+ "human": {
+  "episodes": 570,
+  "steps": 143892,
+  "minutes": 120.5,
+  "points_won": 252,
+  "points_lost": 315,
+  "cut": 3,
+  "held": {
+   "up": 0.101,
+   "down": 0.05,
+   "left": 0.137,
+   "right": 0.142,
+   "a": 0.084,
+   "b": 0.034
+  },
+  "no_button": 0.576,
+  "ball_on_screen": 0.954
+ },
+ "replay": {
+  "episodes": 570,
+  "mismatches": []
+ }
+}

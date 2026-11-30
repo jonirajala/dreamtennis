@@ -47,8 +47,11 @@ If a gate fails: more data or more training first.
 3. **Random play** for coverage (2 minutes): `./run python scripts/collect.py --name random --steps 100000 --level <L>`
 4. 👁 **Report of both, then pack**: `./run python scripts/report.py human random --name train`,
    `./run python scripts/pack.py tennis human random`
-5. **Train** run `t1`, each phase `./run python scripts/train.py <phase> --run t1 --pack tennis --steps <n>`:
-   tokenizer 40,000; dynamics 200,000; agent 60,000; imagination 6,000 (time estimates below).
+5. **Train** run `t1`, each phase `./run python scripts/train.py <phase> --run t1 --pack tennis --steps <n>
+   --until-flat`: the tokenizer, dynamics and agent phases train until their held-out loss stops falling (no gain
+   of 0.5% in 10,000 updates), then decay the learning rate over a further quarter of the updates done; `--steps`
+   is only an upper limit (tokenizer 200,000, dynamics 600,000, agent 200,000). The agent phase is judged on its
+   imitation loss. Imagination training has no held-out loss that measures play: 6,000 updates, judged by step 6.
    👁 after each phase: `./run python scripts/check.py --run t1 --pack tennis`, and after the dynamics also
    `./run python scripts/dream.py --run t1 --pack tennis` to play inside the dream.
 6. **Evaluate**: `./run python scripts/eval.py --run t1 --level <L>` after the agent phase (imitation only) and
@@ -77,7 +80,9 @@ Measured speeds on this GPU and what the real run costs:
 | agent | 0.12 s | 60,000 | 2 h |
 | imagination | 2.1 s | 6,000 | 3.5 h |
 
-About 19 hours in all. Training checkpoints every 15 minutes and continues with `--resume`.
+About 19 hours in all for these fixed numbers. The real run trains each phase until its held-out loss is flat
+instead (step 5), so its length is not known in advance. Training checkpoints every 15 minutes and continues
+with `--resume`.
 
 ## Known limits
 - No sound in the play window.

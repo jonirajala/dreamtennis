@@ -2,6 +2,7 @@
 run directory and saves its own: tokenizer.pt, dynamics.pt, agent.pt, imagination.pt. Metrics go to metrics.jsonl.
 """
 import json
+import math
 import re
 import shutil
 import time
@@ -16,6 +17,10 @@ from dreamtennis.losses import LossNorm
 from dreamtennis.transformer import Transformer
 
 PHASES = ("tokenizer", "dynamics", "agent", "imagination")
+# The held-out loss terms that decide when a phase has stopped improving (train(until_flat=True)). The agent phase is
+# judged on the imitation loss: its video loss was already flat when the dynamics phase ended, and the reward loss
+# is a few events per batch. Imagination training has no held-out loss that measures play.
+FLAT_TERMS = {"tokenizer": ("mse", "lpips"), "dynamics": ("video",), "agent": ("policy",)}
 
 
 def decay_start(cfg, steps):
@@ -34,11 +39,12 @@ def lr_factor(cfg, steps, step):
     return factor
 
 
-def optimizer(params, cfg, steps):
+def optimizer(params, cfg, plan):
+    """plan["total"]: the run's length, which the schedule reads at every update (until_flat shortens it)."""
     t = cfg["train"]
     opt = torch.optim.AdamW(params, lr=t["lr"], betas=tuple(t.get("betas", (0.9, 0.999))),
                             weight_decay=t["weight_decay"], fused=params[0].is_cuda)  # fused: same maths, one kernel
-    return opt, torch.optim.lr_scheduler.LambdaLR(opt, lambda step: lr_factor(cfg, steps, step))
+    return opt, torch.optim.lr_scheduler.LambdaLR(opt, lambda step: lr_factor(cfg, plan["total"], step))
 
 
 def load_optimizer(opt, saved):
@@ -218,7 +224,7 @@ def extend(run, phase):
 
 
 def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, resume=False, checkpoint_minutes=15,
-          val_windows=None, val_every=500, val_batches=4):
+          val_windows=None, val_every=500, val_batches=4, until_flat=False):
     """Train one phase up to `steps` updates in total on windows from `windows` (dreamtennis.data.Windows).
 
     Every `checkpoint_minutes` and at the end, the full training state (weights, optimizer, schedule, loss
@@ -231,11 +237,16 @@ def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, res
     moving average of the trained weights is kept too and saved as run/<phase>.ema.pt (diffusion models are usually
     evaluated with it); it does not change training.
     With `val_windows`, the loss on held-out data is computed every `val_every` updates and at the end (val_*).
-    Metrics go to run/metrics.jsonl (scripts/curves.py draws them)."""
+    With `until_flat` (needs val_windows and the "wsd" schedule), `steps` is only an upper limit: the learning rate
+    stays constant until the held-out loss (FLAT_TERMS, their geometric mean) has not fallen by train.flat.min_gain
+    of its best value for train.flat.patience validations in a row; the decay then starts at once and takes the
+    same share of the run as always (decay_fraction), and the run ends with it.
+    Metrics go to run/metrics.jsonl (scripts/check.py draws them)."""
     modules = build(cfg, run, phase, device)
     model = trainable(phase, modules).train()
     params = [p for p in model.parameters() if p.requires_grad]
-    opt, sched = optimizer(params, cfg, steps)
+    plan = {"total": steps, "best": float("inf"), "bad": 0, "flat": not until_flat}  # flat: the length is settled
+    opt, sched = optimizer(params, cfg, plan)
     names = {"tokenizer": ["mse", "lpips"], "dynamics": ["video"], "agent": ["video", "policy", "reward"],
              "imagination": ["policy", "value"]}[phase]
     norm = LossNorm(names).to(device)
@@ -250,6 +261,9 @@ def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, res
         if device.type == "cuda":
             torch.cuda.set_rng_state(state["cuda_rng"].cpu())
         first = state["step"]
+        if until_flat and "plan" in state:
+            plan.update(state["plan"])
+            plan["total"] = min(plan["total"], steps) if plan["flat"] else steps
     decay = cfg["train"].get("ema")  # none: no average is kept
     ema = None
     if decay is not None:  # resumed with it; a state saved before EMA: the average starts from these weights
@@ -259,7 +273,7 @@ def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, res
 
     def checkpoint(step, file=state_file):
         torch.save({"model": model.state_dict(), "optimizer": opt.state_dict(), "schedule": sched.state_dict(),
-                    "loss_norm": norm.state_dict(), "step": step, "ema": ema, "rng": torch.get_rng_state(),
+                    "loss_norm": norm.state_dict(), "step": step, "ema": ema, "plan": dict(plan), "rng": torch.get_rng_state(),
                     "cuda_rng": torch.cuda.get_rng_state() if device.type == "cuda" else None}, file)
 
     weights = {"lpips": cfg["tokenizer"]["lpips_weight"]}
@@ -270,6 +284,9 @@ def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, res
     schedule = [(step, cfg["imagination"]["context"] if phase == "imagination" else batch_length(cfg, step))
                 for step in range(first, steps)]
     for (step, _), batch in zip(schedule, Prefetch(windows, B, schedule, device)):
+        if step >= plan["total"]:
+            break
+        steps = plan["total"]
         with torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda"):
             terms, extra = losses(phase, modules, cfg, batch, lpips)
         terms = {k: v.float() for k, v in terms.items()}
@@ -283,7 +300,7 @@ def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, res
         if ema is not None:
             with torch.no_grad():
                 torch._foreach_lerp_(ema, [p.detach() for p in params], 1 - decay)
-        if step + 1 == decay_start(cfg, steps):  # the state before the decay: extend a run from here, then decay again
+        if not until_flat and step + 1 == decay_start(cfg, steps):  # the state before the decay: extend a run from here, then decay again
             checkpoint(step + 1, run / f"{phase}.state.stable.pt")
         if keep and (step + 1) % keep == 0:  # kept states: the best point can be picked afterwards
             checkpoint(step + 1, run / f"{phase}.state.{step + 1}.pt")
@@ -293,14 +310,26 @@ def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, res
             log.write(json.dumps(row) + "\n")
             log.flush()
         if val_windows is not None and ((step + 1) % val_every == 0 or step == steps - 1):
-            row = {"phase": phase, "step": step, **validate(phase, modules, cfg, val_windows, device, lpips,
-                                                             val_batches)}
-            log.write(json.dumps(row) + "\n")
+            held_out = validate(phase, modules, cfg, val_windows, device, lpips, val_batches)
+            log.write(json.dumps({"phase": phase, "step": step, **held_out}) + "\n")
             log.flush()
+            if not plan["flat"] and step + 1 < decay_start(cfg, steps):
+                flat = cfg["train"]["flat"]
+                logs = [math.log(held_out[f"val_{k}"]) for k in FLAT_TERMS[phase] if f"val_{k}" in held_out]
+                score = sum(logs) / len(logs)  # (the tokenizer has no lpips term when trained without the net)
+                gained = score < plan["best"] + math.log(1 - flat["min_gain"])
+                plan["best"], plan["bad"] = min(plan["best"], score), 0 if gained else plan["bad"] + 1
+                if plan["bad"] >= flat["patience"]:  # decay from here: the stable part is 1 - decay_fraction of it
+                    plan["bad"] = 0  # the state before the decay is saved as not yet flat: extend() searches on
+                    checkpoint(step + 1, run / f"{phase}.state.stable.pt")
+                    plan["flat"] = True
+                    plan["total"] = min(steps, max(step + 2, round((step + 1) / (1 - cfg["train"]["decay_fraction"]))))
+                    print(f"{phase}: held-out loss flat at update {step + 1}; decaying until {plan['total']}",
+                          flush=True)
         if time.time() - last_save > checkpoint_minutes * 60:
             checkpoint(step + 1)
             last_save = time.time()
-    checkpoint(max(first, steps))
+    checkpoint(max(first, plan["total"]))
     save(run, phase, modules)
     if ema is not None:
         swap(params, ema)
