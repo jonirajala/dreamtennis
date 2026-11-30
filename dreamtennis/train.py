@@ -223,8 +223,12 @@ def extend(run, phase):
     return start
 
 
+class Paused(Exception):
+    """Training was asked to pause: its state is saved and `resume` continues it."""
+
+
 def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, resume=False, checkpoint_minutes=15,
-          val_windows=None, val_every=500, val_batches=4, until_flat=False):
+          val_windows=None, val_every=500, val_batches=4, until_flat=False, pause=lambda: False):
     """Train one phase up to `steps` updates in total on windows from `windows` (dreamtennis.data.Windows).
 
     Every `checkpoint_minutes` and at the end, the full training state (weights, optimizer, schedule, loss
@@ -241,6 +245,8 @@ def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, res
     stays constant until the held-out loss (FLAT_TERMS, their geometric mean) has not fallen by train.flat.min_gain
     of its best value for train.flat.patience validations in a row; the decay then starts at once and takes the
     same share of the run as always (decay_fraction), and the run ends with it.
+    When `pause()` turns true, the state is saved after the running update and Paused is raised; a resumed run then
+    gives exactly the weights of an uninterrupted one.
     Metrics go to run/metrics.jsonl (scripts/check.py draws them)."""
     modules = build(cfg, run, phase, device)
     model = trainable(phase, modules).train()
@@ -329,6 +335,10 @@ def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, res
         if time.time() - last_save > checkpoint_minutes * 60:
             checkpoint(step + 1)
             last_save = time.time()
+        if pause() and step + 1 < plan["total"]:
+            checkpoint(step + 1)
+            log.close()
+            raise Paused(f"{phase} paused after update {step + 1}")
     checkpoint(max(first, plan["total"]))
     save(run, phase, modules)
     if ema is not None:

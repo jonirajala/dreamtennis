@@ -1,7 +1,8 @@
 """Train one Dreamer 4 phase: ./run python scripts/train.py <phase> --run <name> --pack <pack> --steps <n> [--resume]
 
 --steps is the phase's total. --resume continues from the last checkpoint (saved every 15 minutes and at the end),
-after an interruption or to extend a finished phase with a larger --steps.
+after an interruption or to extend a finished phase with a larger --steps. Ctrl-C or `kill` pauses: the running
+update is finished and the state saved, so nothing is lost. scripts/chain.sh runs all phases and continues them.
 
 Phases in order: tokenizer, dynamics, agent, imagination. Each loads the previous phases from
 $DREAMTENNIS_DATA/runs/<name>/ and saves its own weights there; the config is copied into the run on the first phase.
@@ -10,13 +11,14 @@ Validation uses <pack>_val. Curves: ./run python scripts/check.py curves --run <
 """
 import argparse
 import shutil
+import signal
 
 import torch
 import yaml
 
 from dreamtennis.data import Windows
 from dreamtennis.paths import DATA, ROOT
-from dreamtennis.train import PHASES, cached_latents, set_latent_scale, train
+from dreamtennis.train import PHASES, Paused, cached_latents, set_latent_scale, train
 
 
 def main():
@@ -49,9 +51,15 @@ def main():
         cfg = set_latent_scale(run, packs[0], device)
         windows = [Windows(p, latents=cached_latents(cfg, run, p, device)) for p in packs]
     cfg = yaml.safe_load((run / "dreamer.yaml").read_text())  # a run always uses its own copy of the config
-    train(args.phase, cfg, windows[0], run, args.steps, device, loss_net, resume=args.resume,
-          val_windows=windows[1], val_every=args.val_every, until_flat=args.until_flat,
-          val_batches=4 if args.phase == "imagination" else 16)
+    asked = []  # Ctrl-C or `kill` (scripts/pause.sh): finish the running update, save, stop
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: asked.append(1))
+    try:
+        train(args.phase, cfg, windows[0], run, args.steps, device, loss_net, resume=args.resume,
+              val_windows=windows[1], val_every=args.val_every, until_flat=args.until_flat,
+              val_batches=4 if args.phase == "imagination" else 16, pause=lambda: bool(asked))
+    except Paused as e:
+        raise SystemExit(f"{e}; continue with --resume")
     print(run / f"{args.phase}.pt")
 
 

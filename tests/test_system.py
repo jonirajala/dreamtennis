@@ -19,7 +19,7 @@ from dreamtennis.evaluate import (Dream, ball_boxes, ball_error, dream, dream_ch
 from dreamtennis.game import BUTTONS, CONFIG, STATE, Tennis
 from dreamtennis.paths import ROOT
 from dreamtennis.policies import RandomPlayer
-from dreamtennis.train import PHASES, cached_latents, decay_start, lr_factor, set_latent_scale, train, validate
+from dreamtennis.train import PHASES, Paused, cached_latents, decay_start, lr_factor, set_latent_scale, train, validate
 
 CPU = torch.device("cpu")
 
@@ -384,6 +384,17 @@ def test_until_flat_decays_when_the_held_out_loss_stops_falling_and_resumes_exac
     train("tokenizer", cfg, w, split, resume=True, **kwargs)
     a, b = (torch.load(r / "tokenizer.pt")["model"] for r in (straight, split))
     assert all(torch.equal(a[k], b[k]) for k in a)
+    # Paused after update 5 (the state is saved at once, the phase's weights are not) and resumed: the same weights.
+    paused, calls = tmp_path / "paused", []
+    paused.mkdir()
+    torch.manual_seed(0)
+    with pytest.raises(Paused):
+        train("tokenizer", cfg, w, paused, **kwargs, pause=lambda: calls.append(1) or len(calls) >= 5)
+    assert state(paused / "tokenizer.state.pt")["step"] == 5 and not (paused / "tokenizer.pt").exists()
+    torch.manual_seed(99)
+    train("tokenizer", cfg, w, paused, resume=True, **kwargs)
+    c = torch.load(paused / "tokenizer.pt")["model"]
+    assert all(torch.equal(a[k], c[k]) for k in a)
     # A loss that keeps gaining never stops early: the limit ends the run.
     cfg["train"]["flat"] = {"patience": 2, "min_gain": -1e9}
     limit = tmp_path / "limit"

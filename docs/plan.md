@@ -47,7 +47,9 @@ If a gate fails: more data or more training first.
 3. **Random play** for coverage (2 minutes): `./run python scripts/collect.py --name random --steps 100000 --level <L>`
 4. 👁 **Report of both, then pack**: `./run python scripts/report.py human random --name train`,
    `./run python scripts/pack.py tennis human random`
-5. **Train** run `t1`, each phase `./run python scripts/train.py <phase> --run t1 --pack tennis --steps <n>
+5. **Train** run `t1`: `scripts/chain.sh t1 tennis` runs all phases and the checks and evaluations of step 6;
+   `scripts/pause.sh` pauses it (the running update is finished and saved) and the same `chain.sh` line continues
+   it exactly. Each phase is `./run python scripts/train.py <phase> --run t1 --pack tennis --steps <n>
    --until-flat`: the tokenizer, dynamics and agent phases train until their held-out loss stops falling (no gain
    of 0.5% in 10,000 updates), then decay the learning rate over a further quarter of the updates done; `--steps`
    is only an upper limit (tokenizer 200,000, dynamics 600,000, agent 200,000). The agent phase is judged on its
