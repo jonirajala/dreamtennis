@@ -1,0 +1,10 @@
+{
+ "run": "pilot",
+ "level": 1,
+ "greedy": false,
+ "points": 40,
+ "won": 3,
+ "lost": 37,
+ "cut": 0,
+ "share_won": 0.075
+}

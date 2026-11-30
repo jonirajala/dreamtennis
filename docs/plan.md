@@ -55,7 +55,29 @@ If a gate fails: more data or more training first.
    again after imagination; `./run python scripts/watch.py --run t1 --level <L>` to watch it live.
 
 ## Checks made so far
-PILOT_RESULTS
+Pilot (2026-11-30): the whole pipeline on random play only, to see that every part runs and learns. Run `pilot`,
+files `checks/*pilot*`.
+
+| part | result |
+|---|---|
+| Data | 728 points, 120,120 steps (100 minutes of game time) of random play at level 1; the random player won 19 points (2.6%). All 728 episodes replay bit-exactly. `checks/report_pilot_random.png` |
+| Tokenizer, 20,000 updates | held-out pixel error 1.0%; `ball_error` 0.082 against 0.209 if the ball were missing. Court, players and umpire are sharp; the ball is drawn in most frames but faint or missing in some. The held-out loss was still falling. `checks/tokenizer_pilot.png` |
+| Dynamics, 40,000 updates | **not good yet**: after 2.8 s the dream's pixel error is 0.114 against 0.124 for repeating the last real frame; `ball_error` 0.190 against 0.204. The court, the score box and the players stay sharp, but the ball disappears, the opponent stands still and the picture smears when the court scrolls. The held-out loss was still falling steadily, so the first suspect is too little training (the real run has 5 times more); a bug is not ruled out. `checks/dream_pilot.png`, `.mp4` |
+| Agent 6,000 + imagination 1,000 updates | run only to see that the phases work: random play has no human actions to imitate (policy loss 0). The agent won 3 of 40 points. `checks/eval_pilot.json`, `.mp4` |
+| Windows | `scripts/dream.py` and `scripts/watch.py` ran without a screen for a minute each without error. A dream step takes 82 ms, so the dream plays at about 0.6 of the game's speed; the agent needs 26 ms per action of the 50 ms it has. |
+
+Gate 2 passed in the pilot only weakly, gate 3 did not pass. Both are to be judged again on the real run.
+
+Measured speeds on this GPU and what the real run costs:
+
+| phase | per update | updates | time |
+|---|---|---|---|
+| tokenizer | 0.12 s | 40,000 | 1.4 h |
+| dynamics | 0.215 s | 200,000 | 12 h |
+| agent | 0.12 s | 60,000 | 2 h |
+| imagination | 2.1 s | 6,000 | 3.5 h |
+
+About 19 hours in all. Training checkpoints every 15 minutes and continues with `--resume`.
 
 ## Known limits
 - No sound in the play window.
