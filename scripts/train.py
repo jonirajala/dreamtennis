@@ -18,7 +18,7 @@ import yaml
 
 from dreamtennis.data import Windows
 from dreamtennis.paths import DATA, ROOT
-from dreamtennis.train import PHASES, Paused, cached_latents, set_latent_scale, train
+from dreamtennis.train import PHASES, Paused, Stuck, cached_latents, set_latent_scale, train
 
 
 def main():
@@ -30,6 +30,7 @@ def main():
     p.add_argument("--until-flat", action="store_true",
                    help="train until the held-out loss stops falling, then decay (not for imagination)")
     p.add_argument("--resume", action="store_true", help="continue from run/<phase>.state.pt")
+    p.add_argument("--seed", type=int, default=0, help="of the weights' random start (a resumed run keeps its own)")
     p.add_argument("--val-every", type=int, default=500)
     p.add_argument("--config", default=str(ROOT / "configs" / "dreamer.yaml"))
     args = p.parse_args()
@@ -51,6 +52,7 @@ def main():
         cfg = set_latent_scale(run, packs[0], device)
         windows = [Windows(p, latents=cached_latents(cfg, run, p, device)) for p in packs]
     cfg = yaml.safe_load((run / "dreamer.yaml").read_text())  # a run always uses its own copy of the config
+    torch.manual_seed(args.seed)
     asked = []  # Ctrl-C or `kill` (scripts/pause.sh): finish the running update, save, stop
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: asked.append(1))
@@ -60,6 +62,11 @@ def main():
               val_batches=4 if args.phase == "imagination" else 16, pause=lambda: bool(asked))
     except Paused as e:
         raise SystemExit(f"{e}; continue with --resume")
+    except Stuck as e:  # exit code 3: scripts/chain.sh starts the phase again with the next seed
+        print(e, flush=True)
+        (run / f"{args.phase}.state.pt").unlink(missing_ok=True)
+        (run / "metrics.jsonl").rename(run / f"metrics.stuck-seed{args.seed}.jsonl")  # the curves show the new start
+        raise SystemExit(3)
     print(run / f"{args.phase}.pt")
 
 

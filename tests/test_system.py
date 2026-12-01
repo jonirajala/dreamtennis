@@ -19,7 +19,7 @@ from dreamtennis.evaluate import (Dream, ball_boxes, ball_error, dream, dream_ch
 from dreamtennis.game import BUTTONS, CONFIG, STATE, Tennis
 from dreamtennis.paths import ROOT
 from dreamtennis.policies import RandomPlayer
-from dreamtennis.train import PHASES, Paused, cached_latents, decay_start, lr_factor, set_latent_scale, train, validate
+from dreamtennis.train import PHASES, Paused, Stuck, cached_latents, decay_start, lr_factor, set_latent_scale, train, validate
 
 CPU = torch.device("cpu")
 
@@ -395,6 +395,20 @@ def test_until_flat_decays_when_the_held_out_loss_stops_falling_and_resumes_exac
     train("tokenizer", cfg, w, paused, resume=True, **kwargs)
     c = torch.load(paused / "tokenizer.pt")["model"]
     assert all(torch.equal(a[k], c[k]) for k in a)
+    # Before min_updates no validation counts: best is set at update 12, flat after 14 and 16, the run ends at 20.
+    cfg["train"]["flat"] = {"patience": 2, "min_gain": 0.99, "min_updates": {"tokenizer": 11}}
+    late = tmp_path / "late"
+    late.mkdir()
+    train("tokenizer", cfg, w, late, **kwargs)
+    assert state(late / "tokenizer.state.stable.pt")["step"] == 16 and state(late / "tokenizer.state.pt")["step"] == 20
+    # A start check no loss can pass stops the run at its update; one that any loss passes does not.
+    cfg["train"]["start_check"] = {"tokenizer": {"updates": 4, "term": "mse", "below": 0.0}}
+    stuck = tmp_path / "stuck"
+    stuck.mkdir()
+    with pytest.raises(Stuck):
+        train("tokenizer", cfg, w, stuck, **kwargs)
+    assert [json.loads(l)["step"] for l in (stuck / "metrics.jsonl").read_text().splitlines()][-1] == 3
+    cfg["train"]["start_check"]["tokenizer"]["below"] = 1e9
     # A loss that keeps gaining never stops early: the limit ends the run.
     cfg["train"]["flat"] = {"patience": 2, "min_gain": -1e9}
     limit = tmp_path / "limit"

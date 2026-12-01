@@ -51,7 +51,7 @@ If a gate fails: more data or more training first.
    `scripts/pause.sh` pauses it (the running update is finished and saved) and the same `chain.sh` line continues
    it exactly. Each phase is `./run python scripts/train.py <phase> --run t1 --pack tennis --steps <n>
    --until-flat`: the tokenizer, dynamics and agent phases train until their held-out loss stops falling (no gain
-   of 0.5% in 10,000 updates), then decay the learning rate over a further quarter of the updates done; `--steps`
+   of 0.5% in 10,000 updates, counted only after 40,000 / 200,000 / 60,000 updates), then decay the learning rate over a further quarter of the updates done; `--steps`
    is only an upper limit (tokenizer 200,000, dynamics 600,000, agent 200,000). The agent phase is judged on its
    imitation loss. Imagination training has no held-out loss that measures play: 6,000 updates, judged by step 6.
    👁 after each phase: `./run python scripts/check.py --run t1 --pack tennis`, and after the dynamics also
@@ -85,6 +85,13 @@ Measured speeds on this GPU and what the real run costs:
 About 19 hours in all for these fixed numbers. The real run trains each phase until its held-out loss is flat
 instead (step 5), so its length is not known in advance. Training checkpoints every 15 minutes and continues
 with `--resume`.
+
+First start of run `t1` (2026-12-01), abandoned: the tokenizer stayed at the mean picture (held-out pixel loss
+0.035 from update 8,000 to 21,875, where the stop rule ended it; the pilot reached 0.0017). Short test starts on
+the same data: one learned at once (0.011 at 3,000 updates), one only from update 1,500. A paused and resumed GPU
+run gives bit-identical weights, so the pause made during that start was not the cause: whether the tokenizer
+leaves the mean picture early depends on its random start. Since then: a seed, a start check (held-out pixel loss
+below 0.02 at 5,000 updates, or a new seed), and a minimum number of updates before the stop rule counts.
 
 ## Known limits
 - No sound in the play window.

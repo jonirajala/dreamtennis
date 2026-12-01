@@ -227,6 +227,10 @@ class Paused(Exception):
     """Training was asked to pause: its state is saved and `resume` continues it."""
 
 
+class Stuck(Exception):
+    """The held-out loss is not below train.start_check[phase] at its update: this start has not begun to learn."""
+
+
 def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, resume=False, checkpoint_minutes=15,
           val_windows=None, val_every=500, val_batches=4, until_flat=False, pause=lambda: False):
     """Train one phase up to `steps` updates in total on windows from `windows` (dreamtennis.data.Windows).
@@ -243,8 +247,12 @@ def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, res
     With `val_windows`, the loss on held-out data is computed every `val_every` updates and at the end (val_*).
     With `until_flat` (needs val_windows and the "wsd" schedule), `steps` is only an upper limit: the learning rate
     stays constant until the held-out loss (FLAT_TERMS, their geometric mean) has not fallen by train.flat.min_gain
-    of its best value for train.flat.patience validations in a row; the decay then starts at once and takes the
+    of its best value for train.flat.patience validations in a row, counted from train.flat.min_updates[phase] on
+    (a loss can stand still for a long time early in training and then fall); the decay then starts at once and takes the
     same share of the run as always (decay_fraction), and the run ends with it.
+    With train.start_check[phase] = {updates, term, below}, Stuck is raised if the held-out `term` is not below
+    `below` at that update (the tokenizer sometimes stays at the mean picture for tens of thousands of updates,
+    depending on its random start; a new seed is the cure).
     When `pause()` turns true, the state is saved after the running update and Paused is raised; a resumed run then
     gives exactly the weights of an uninterrupted one.
     Metrics go to run/metrics.jsonl (scripts/check.py draws them)."""
@@ -319,8 +327,15 @@ def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, res
             held_out = validate(phase, modules, cfg, val_windows, device, lpips, val_batches)
             log.write(json.dumps({"phase": phase, "step": step, **held_out}) + "\n")
             log.flush()
-            if not plan["flat"] and step + 1 < decay_start(cfg, steps):
-                flat = cfg["train"]["flat"]
+            check = cfg["train"].get("start_check", {}).get(phase)
+            value = held_out["val_" + check["term"]] if check else None
+            if check and step + 1 == check["updates"] and not value < check["below"]:
+                log.close()
+                raise Stuck(f"{phase}: held-out {check['term']} {value:.4f} at update {step + 1}, not below "
+                            f"{check['below']}")
+            flat = cfg["train"].get("flat", {})
+            early = step + 1 < flat.get("min_updates", {}).get(phase, 0)  # too early to call a level loss the end
+            if not plan["flat"] and not early and step + 1 < decay_start(cfg, steps):
                 logs = [math.log(held_out[f"val_{k}"]) for k in FLAT_TERMS[phase] if f"val_{k}" in held_out]
                 score = sum(logs) / len(logs)  # (the tokenizer has no lpips term when trained without the net)
                 gained = score < plan["best"] + math.log(1 - flat["min_gain"])

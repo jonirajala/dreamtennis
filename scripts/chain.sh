@@ -10,11 +10,16 @@ dir=${DREAMTENNIS_DATA:-/data/dreamtennis}/runs/$run
 
 phase() {  # phase <name> <steps> [--until-flat]
     [ -f "$dir/$1.pt" ] && return 0
-    ./run python scripts/train.py "$1" --run "$run" --pack "$pack" --steps "$2" $3 --resume
+    ./run python scripts/train.py "$1" --run "$run" --pack "$pack" --steps "$2" $3 --resume || return $?
     ./run python scripts/check.py --run "$run" --pack "$pack"
 }
 
-phase tokenizer 200000 --until-flat
+until [ -f "$dir/tokenizer.pt" ]; do  # a start that is stuck at update 5000 (exit code 3) is tried again with the next seed
+    seed=$(cat "$dir/tokenizer.seed" 2>/dev/null || echo 0)
+    phase tokenizer 200000 "--until-flat --seed $seed" && break || code=$?
+    [ "$code" = 3 ] || exit "$code"
+    echo $((seed + 1)) > "$dir/tokenizer.seed"
+done
 phase dynamics 600000 --until-flat
 phase agent 200000 --until-flat
 if [ ! -f "checks/eval_${run}_imitation.json" ]; then
