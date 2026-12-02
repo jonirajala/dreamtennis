@@ -13,7 +13,7 @@ def play(game, policy, seed, source, session, level=None, points=None, steps=Non
     """Play matches from reset `seed` on (seed + 1 for the next match, ...) and yield an episode per point, until
     `points` episodes or at least `steps` steps are played or the policy stops. A point still open after the
     config's max_point_steps, or when playing stops, is yielded as a cut episode without a reward."""
-    obs, match, index, total = game.reset(seed, level), 0, 0, 0
+    obs, match, index, count, total = game.reset(seed, level), 0, 0, 0, 0
     policy.reset(seed)
     while True:
         ep = {"start": game.save(), "frames": [obs["frame"]], "state": [obs["state"]], "action": [], "reward": []}
@@ -38,9 +38,9 @@ def play(game, policy, seed, source, session, level=None, points=None, steps=Non
                           "level": game.level, "seed": seed + match, "cut": not ep["reward"][-1],
                           "config_hash": game.config_hash, "pyboy": PYBOY,
                           "frame_skip": game.cfg["frame_skip"]}
-            index, total = index + 1, total + len(ep["action"])
+            index, count, total = index + 1, count + 1, total + len(ep["action"])
             yield ep
-        if stop or (points is not None and index >= points) or (steps is not None and total >= steps):
+        if stop or (points is not None and count >= points) or (steps is not None and total >= steps):
             return
         if over:  # the next match: a fresh console, and the policy forgets the old one
             match, index = match + 1, 0

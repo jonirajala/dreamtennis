@@ -254,6 +254,34 @@ def test_play_stops_at_its_limits_and_cuts_open_points(tmp_path):
     game.close()
 
 
+def test_points_are_counted_across_matches():
+    class Short:  # a match of two points of two steps each
+        cfg, level, config_hash = {"max_point_steps": 9, "frame_skip": 3}, 1, "h"
+
+        def reset(self, seed, level=None):
+            self.t = 0
+            return {"frame": np.zeros((2, 2), np.uint8), "state": np.zeros(1)}
+
+        def save(self):
+            return b""
+
+        def step(self, action, on_frame=None):
+            self.t += 1
+            return ({"frame": np.zeros((2, 2), np.uint8), "state": np.zeros(1)},
+                    {"action": action, "reward": -(self.t % 2 == 0), "match_over": self.t >= 4})
+
+    class Still:
+        def reset(self, seed):
+            pass
+
+        def act(self, obs):
+            return -np.ones(6, np.float32)
+
+    eps = list(play(Short(), Still(), 7, "agent", "s", points=5))
+    assert [(e["meta"]["match"], e["meta"]["index"], e["meta"]["seed"]) for e in eps] == [
+        (0, 0, 7), (0, 1, 7), (1, 0, 8), (1, 1, 8), (2, 0, 9)]
+
+
 def test_the_random_player_uses_every_button_and_repeats_with_its_seed(game):
     p = RandomPlayer(game.cfg["random"])
     runs = []

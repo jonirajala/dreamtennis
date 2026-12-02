@@ -4,8 +4,9 @@ Goal: an agent that plays Game Boy Tennis against the built-in computer opponent
 world model from recorded play, a policy that first imitates the human and is then improved inside the model's
 dreams. One task (win the point), one local 8 GB GPU.
 
-Status (2026-11-30): **everything is built and tested; a pilot on random play has trained (below). Waiting for the
-human to record play.** No human data exists yet.
+Status (2026-12-02): **run `t1` trained on 164 minutes of human play: tokenizer good, dream not accurate enough to
+play in (gate 3 not passed), imitation-only agent wins 16% of points. Run `t2` (a larger dynamics, same tokenizer)
+is training.** Results below.
 
 ## What is new against yari's Stage 1 (each for a stated reason)
 | change | reason |
@@ -50,10 +51,11 @@ If a gate fails: more data or more training first.
 5. **Train** run `t1`: `scripts/chain.sh t1 tennis` runs all phases and the checks and evaluations of step 6;
    `scripts/pause.sh` pauses it (the running update is finished and saved) and the same `chain.sh` line continues
    it exactly. Each phase is `./run python scripts/train.py <phase> --run t1 --pack tennis --steps <n>
-   --until-flat`: the tokenizer, dynamics and agent phases train until their held-out loss stops falling (no gain
-   of 0.5% in 10,000 updates, counted only after 40,000 / 200,000 / 60,000 updates), then decay the learning rate over a further quarter of the updates done; `--steps`
-   is only an upper limit (tokenizer 200,000, dynamics 600,000, agent 200,000). The agent phase is judged on its
-   imitation loss. Imagination training has no held-out loss that measures play: 6,000 updates, judged by step 6.
+   --until-flat`: the tokenizer and dynamics train until their held-out loss stops falling (no gain of 0.5% in
+   10,000 updates, counted only after `train.flat.min_updates`), then decay the learning rate over the last
+   `decay_fraction` of the run; `--steps` is only an upper limit (tokenizer 200,000, dynamics 600,000). The agent
+   phase is a fixed 15,000 updates (its held-out imitation loss is lowest there, see run `t1`). Imagination
+   training has no held-out loss that measures play: 6,000 updates, judged by step 6.
    👁 after each phase: `./run python scripts/check.py --run t1 --pack tennis`, and after the dynamics also
    `./run python scripts/dream.py --run t1 --pack tennis` to play inside the dream.
 6. **Evaluate**: `./run python scripts/eval.py --run t1 --level <L>` after the agent phase (imitation only) and
@@ -93,8 +95,40 @@ run gives bit-identical weights, so the pause made during that start was not the
 leaves the mean picture early depends on its random start. Since then: a seed, a start check (held-out pixel loss
 below 0.02 at 5,000 updates, or a new seed), and a minimum number of updates before the stop rule counts.
 
+Run `t1` (2026-12-01/02), data: human 764 points, 196,117 steps (164 minutes; 326 won, 434 lost, level 1) plus
+the pilot's random play; packs `tennis` (287,005 frames) and `tennis_val` (29,547). Files `checks/*t1*`.
+
+| part | result |
+|---|---|
+| Tokenizer, 200,000 updates (the limit; still gaining slowly) | held-out pixel loss 0.00044; `ball_error` 0.029 against 0.226 if the ball were missing. **Gate 2 passed.** `checks/tokenizer_t1.png` |
+| Dynamics, 266,250 updates (flat at 213,000, then decay) | held-out loss 0.0041, equal to the training loss. After 2.8 s the dream's pixel error is 0.127-0.130 against 0.123 for repeating the last real frame; `ball_error` 0.18-0.19 against 0.196. **Gate 3 not passed.** `checks/dream_t1.mp4` |
+| Playing in the dream (human, `scripts/dream.py`) | looks like the game and the player's movement is realistic, but the ball's flight is wrong, the ball is almost impossible to hit, and the player also moves without buttons. Not playable. |
+| Agent, 15,000 updates | a first attempt with the stop rule (minimum 60,000) overfitted: the held-out imitation loss was lowest at 8,500-16,000 updates and rose after, so the phase is now a fixed 15,000 (held-out 1.014 at 12,500, 1.037 at 15,000). |
+| Imitation-only agent, 200 real points | **won 32, lost 168 (16%)**; the random player wins 2.6%, the human won 43%. `checks/eval_t1_imitation.json`, `.mp4` |
+
+Where the t1 dream is wrong (error of the dream / of repeating the last real frame, by region and time ahead):
+
+| | 0.1 s | 0.3 s | 0.6 s | 1.2 s |
+|---|---|---|---|---|
+| ball | 0.093 / 0.115 | 0.117 / 0.147 | 0.139 / 0.158 | 0.167 / 0.188 |
+| player | 0.076 / 0.098 | 0.114 / 0.162 | 0.150 / 0.202 | 0.204 / 0.230 |
+
+The buttons do steer the player (with shuffled buttons its error at 0.3 s is 0.151); the opponent is predicted no
+better than a frozen frame; 4, 16 or 64 sampling steps give the same error. Training and held-out loss are
+equal, so the model underfits: a larger model and longer training come before more data.
+
+Run `t2` (started 2026-12-02): t1's tokenizer and latents; dynamics 512 wide, 16 layers, 8 heads (t1: 384, 12, 6);
+learning-rate decay over the last 30% (t1: 20%; t1's loss fell 17% in its decay against 8% in the 100,000 updates
+before); stop rule counted from 150,000 updates. 0.22 s per update, 6.9 GB of the GPU's 8. Imagination training
+was not run on t1: its dream is not good enough to learn in.
+
+Fixed on the way: `play(points=n)` counted points per match, so an evaluation of an agent whose matches are
+shorter than n points never ended (t1's was stopped by hand at 527 points: 78 won; the first 200 are the result
+above).
+
 ## Known limits
 - No sound in the play window.
+- The agent's context starts empty at each match; a winners-only imitation set has not been tried.
 - Tie-breaks have not been seen (docs/game.md).
 - The player's winning transitions of the score are tested on the scoring function only, not on the real game.
 - The play window was opened on this machine's screen and paced, but nobody has yet played a point by hand in it.

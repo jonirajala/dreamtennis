@@ -21,7 +21,7 @@ until [ -f "$dir/tokenizer.pt" ]; do  # a start that is stuck at update 5000 (ex
     echo $((seed + 1)) > "$dir/tokenizer.seed"
 done
 phase dynamics 600000 --until-flat
-phase agent 200000 --until-flat
+phase agent 15000  # fixed: the held-out imitation loss is lowest near here and rises after (docs/plan.md)
 if [ ! -f "checks/eval_${run}_imitation.json" ]; then
     ./run python scripts/eval.py --run "$run" --points 200
     cp "checks/eval_$run.mp4" "checks/eval_${run}_imitation.mp4"
