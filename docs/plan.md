@@ -6,7 +6,9 @@ dreams. One task (win the point), one local 8 GB GPU.
 
 Status (2026-12-03): **runs `t1` and `t2` (a larger dynamics): tokenizer good, dreams not accurate enough to play
 in (gate 3 not passed), imitation-only agents win 16% of points. The stop rule had ended both dynamics too early;
-with a corrected rule `t1`'s dynamics is training on from update 213,000.** Results below.
+with a corrected rule `t1`'s dynamics trained on to 336,250 updates and ended at the same loss; imagination
+training in that dream made the agent worse (19.5% -> 12%). Gate 3 and gate 4 not passed. Next: find why the
+dynamics stops at this loss.** Results below.
 
 ## What is new against yari's Stage 1 (each for a stated reason)
 | change | reason |
@@ -136,6 +138,19 @@ averages of the last two windows of 100 validations (gain under 1% per 50,000 up
 replayed on both runs' recorded losses it does not fire. `t1`'s dynamics continues from its state at 213,000 at
 the full learning rate (old results: `checks/*t1_266k*`, `dynamics.decayed-266250.pt`); t2's state at 164,500 is
 kept for the same.
+
+`t1` continued (2026-12-03), the whole chain: the corrected rule called the dynamics flat at 269,000 (average
+held-out loss 0.00488 / 0.00495 over the two 25,000-update halves of its last window, 0.00499 before), decay to
+336,250.
+
+| part | result |
+|---|---|
+| Dynamics, 336,250 updates | held-out loss 0.00406 (at 266,250: 0.0041). Dream error after 2.8 s 0.123-0.131 over three checks (still frame 0.123), `ball_error` 0.190 against 0.196: unchanged. **Gate 3 not passed.** |
+| Imitation-only agent, 200 points | won 39 (19.5%) |
+| After 6,000 updates of imagination training | **won 24 (12%): worse. Gate 4 not passed**, as expected of training in a dream with wrong ball flight. `checks/eval_t1.json`, `.mp4` |
+
+So 70,000 more updates did not help: at the full learning rate t1's dynamics levels off near 0.0049 and the decay
+takes it to 0.0041 whenever it starts. More training of this model on this data is not the cure.
 
 Fixed on the way: `play(points=n)` counted points per match, so an evaluation of an agent whose matches are
 shorter than n points never ended (t1's was stopped by hand at 527 points: 78 won; the first 200 are the result

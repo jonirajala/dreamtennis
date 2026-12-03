@@ -1,0 +1,10 @@
+{
+ "run": "t1",
+ "level": 1,
+ "greedy": false,
+ "points": 200,
+ "won": 39,
+ "lost": 161,
+ "cut": 0,
+ "share_won": 0.195
+}
