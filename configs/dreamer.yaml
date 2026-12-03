@@ -47,9 +47,9 @@ train:
   warmup: 1000
   schedule: wsd          # warmup-stable-decay: linear to 0 over the last decay_fraction; or constant
   decay_fraction: 0.2
-  flat:                  # --until-flat: decay once the held-out loss has not gained min_gain of its best value in
-    patience: 20         # this many validations in a row (10,000 updates),
-    min_gain: 0.005
+  flat:                  # --until-flat: decay once the held-out loss, averaged over the last `window` validations
+    window: 100          # (50,000 updates), is not min_gain below its average over the window before;
+    min_gain: 0.01       # one validation alone is 3-4% off the trend, an average of 100 about 0.4%
     min_updates: {tokenizer: 40000, dynamics: 200000}  # counted only from here on
   start_check:           # a start that has not begun to learn by then is abandoned for a new seed (chain.sh);
     tokenizer: {updates: 5000, term: mse, below: 0.02}  # good starts: 0.007 (pilot), stuck ones: 0.035

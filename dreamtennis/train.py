@@ -246,10 +246,12 @@ def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, res
     evaluated with it); it does not change training.
     With `val_windows`, the loss on held-out data is computed every `val_every` updates and at the end (val_*).
     With `until_flat` (needs val_windows and the "wsd" schedule), `steps` is only an upper limit: the learning rate
-    stays constant until the held-out loss (FLAT_TERMS, their geometric mean) has not fallen by train.flat.min_gain
-    of its best value for train.flat.patience validations in a row, counted from train.flat.min_updates[phase] on
-    (a loss can stand still for a long time early in training and then fall); the decay then starts at once and takes the
-    same share of the run as always (decay_fraction), and the run ends with it.
+    stays constant until the held-out loss (FLAT_TERMS, their geometric mean) averaged over the last
+    train.flat.window validations is not train.flat.min_gain below its average over the window before, judged from
+    train.flat.min_updates[phase] on (a loss can stand still for a long time early in training and then fall); the
+    decay then starts at once and takes the same share of the run as always (decay_fraction), and the run ends with
+    it. Averages, because one validation at the full learning rate is 3-4% off the trend from update to update:
+    a rule on single values (the first one here) called runs flat that were still gaining 2% per 25,000 updates.
     With train.start_check[phase] = {updates, term, below}, Stuck is raised if the held-out `term` is not below
     `below` at that update (the tokenizer sometimes stays at the mean picture for tens of thousands of updates,
     depending on its random start; a new seed is the cure).
@@ -259,7 +261,7 @@ def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, res
     modules = build(cfg, run, phase, device)
     model = trainable(phase, modules).train()
     params = [p for p in model.parameters() if p.requires_grad]
-    plan = {"total": steps, "best": float("inf"), "bad": 0, "flat": not until_flat}  # flat: the length is settled
+    plan = {"total": steps, "scores": [], "flat": not until_flat}  # flat: the length is settled
     opt, sched = optimizer(params, cfg, plan)
     names = {"tokenizer": ["mse", "lpips"], "dynamics": ["video"], "agent": ["video", "policy", "reward"],
              "imagination": ["policy", "value"]}[phase]
@@ -335,14 +337,14 @@ def train(phase, cfg, windows, run, steps, device, lpips=None, log_every=50, res
                             f"{check['below']}")
             flat = cfg["train"].get("flat", {})
             early = step + 1 < flat.get("min_updates", {}).get(phase, 0)  # too early to call a level loss the end
-            if not plan["flat"] and not early and step + 1 < decay_start(cfg, steps):
+            if not plan["flat"] and step + 1 < decay_start(cfg, steps):
                 logs = [math.log(held_out[f"val_{k}"]) for k in FLAT_TERMS[phase] if f"val_{k}" in held_out]
-                score = sum(logs) / len(logs)  # (the tokenizer has no lpips term when trained without the net)
-                gained = score < plan["best"] + math.log(1 - flat["min_gain"])
-                plan["best"], plan["bad"] = min(plan["best"], score), 0 if gained else plan["bad"] + 1
-                if plan["bad"] >= flat["patience"]:  # decay from here: the stable part is 1 - decay_fraction of it
-                    plan["bad"] = 0  # the state before the decay is saved as not yet flat: extend() searches on
-                    checkpoint(step + 1, run / f"{phase}.state.stable.pt")
+                W = flat["window"]  # (the tokenizer has no lpips term when trained without the net)
+                plan["scores"] = (plan["scores"] + [sum(logs) / len(logs)])[-2 * W:]
+                before, last = plan["scores"][:-W], plan["scores"][-W:]
+                if not early and len(before) == W and sum(last) / W > sum(before) / W + math.log(1 - flat["min_gain"]):
+                    plan["scores"] = []  # the state before the decay is saved as not yet flat: extend() searches on
+                    checkpoint(step + 1, run / f"{phase}.state.stable.pt")  # the stable part is 1 - decay_fraction
                     plan["flat"] = True
                     plan["total"] = min(steps, max(step + 2, round((step + 1) / (1 - cfg["train"]["decay_fraction"]))))
                     print(f"{phase}: held-out loss flat at update {step + 1}; decaying until {plan['total']}",

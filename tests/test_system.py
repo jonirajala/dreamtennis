@@ -358,11 +358,11 @@ def test_resume_equals_an_uninterrupted_run(data, tmp_path, phase):
 
 
 def test_until_flat_decays_when_the_held_out_loss_stops_falling_and_resumes_exactly(data, tmp_path):
-    """With a gain no loss can make, the first validation sets the best value and the next two (patience) fail: the
-    stable part ends at update 6 and the decay takes the run to 6 / (1 - 0.2) = 8 updates, far below the limit."""
+    """With a gain no loss can make, the first validation judged (min_updates) ends the stable part: at update 6,
+    and the decay takes the run to 6 / (1 - 0.2) = 8 updates, far below the limit."""
     cfg = tiny_cfg()
     cfg["train"].update(schedule="wsd", decay_fraction=0.2, warmup=1, keep_every=3,
-                        flat={"patience": 2, "min_gain": 0.99})
+                        flat={"window": 1, "min_gain": 0.99, "min_updates": {"tokenizer": 6}})
     w, v = Windows(data[0] / "train"), Windows(data[0] / "val")
     straight, split = tmp_path / "straight", tmp_path / "split"
     straight.mkdir(), split.mkdir()
@@ -372,7 +372,7 @@ def test_until_flat_decays_when_the_held_out_loss_stops_falling_and_resumes_exac
     state = lambda f: torch.load(f, weights_only=False)
     assert state(straight / "tokenizer.state.pt")["step"] == 8
     stable = state(straight / "tokenizer.state.stable.pt")
-    assert stable["step"] == 6 and stable["plan"]["flat"] is False and stable["plan"]["bad"] == 0
+    assert stable["step"] == 6 and stable["plan"]["flat"] is False and stable["plan"]["scores"] == []
     rows = [json.loads(line) for line in (straight / "metrics.jsonl").read_text().splitlines()]
     lr = {r["step"]: r["lr"] for r in rows if "lr" in r}
     full = cfg["train"]["lr"]
@@ -395,12 +395,12 @@ def test_until_flat_decays_when_the_held_out_loss_stops_falling_and_resumes_exac
     train("tokenizer", cfg, w, paused, resume=True, **kwargs)
     c = torch.load(paused / "tokenizer.pt")["model"]
     assert all(torch.equal(a[k], c[k]) for k in a)
-    # Before min_updates no validation counts: best is set at update 12, flat after 14 and 16, the run ends at 20.
-    cfg["train"]["flat"] = {"patience": 2, "min_gain": 0.99, "min_updates": {"tokenizer": 11}}
+    # Averages over a window of 2 validations need 4 of them: flat at update 8, the run ends at 10.
+    cfg["train"]["flat"] = {"window": 2, "min_gain": 0.99}
     late = tmp_path / "late"
     late.mkdir()
     train("tokenizer", cfg, w, late, **kwargs)
-    assert state(late / "tokenizer.state.stable.pt")["step"] == 16 and state(late / "tokenizer.state.pt")["step"] == 20
+    assert state(late / "tokenizer.state.stable.pt")["step"] == 8 and state(late / "tokenizer.state.pt")["step"] == 10
     # A start check no loss can pass stops the run at its update; one that any loss passes does not.
     cfg["train"]["start_check"] = {"tokenizer": {"updates": 4, "term": "mse", "below": 0.0}}
     stuck = tmp_path / "stuck"
@@ -410,7 +410,7 @@ def test_until_flat_decays_when_the_held_out_loss_stops_falling_and_resumes_exac
     assert [json.loads(l)["step"] for l in (stuck / "metrics.jsonl").read_text().splitlines()][-1] == 3
     cfg["train"]["start_check"]["tokenizer"]["below"] = 1e9
     # A loss that keeps gaining never stops early: the limit ends the run.
-    cfg["train"]["flat"] = {"patience": 2, "min_gain": -1e9}
+    cfg["train"]["flat"] = {"window": 1, "min_gain": -1e9}
     limit = tmp_path / "limit"
     limit.mkdir()
     train("tokenizer", cfg, w, limit, **{**kwargs, "steps": 10})

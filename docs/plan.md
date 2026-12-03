@@ -4,9 +4,9 @@ Goal: an agent that plays Game Boy Tennis against the built-in computer opponent
 world model from recorded play, a policy that first imitates the human and is then improved inside the model's
 dreams. One task (win the point), one local 8 GB GPU.
 
-Status (2026-12-02): **run `t1` trained on 164 minutes of human play: tokenizer good, dream not accurate enough to
-play in (gate 3 not passed), imitation-only agent wins 16% of points. Run `t2` (a larger dynamics, same tokenizer)
-is training.** Results below.
+Status (2026-12-03): **runs `t1` and `t2` (a larger dynamics): tokenizer good, dreams not accurate enough to play
+in (gate 3 not passed), imitation-only agents win 16% of points. The stop rule had ended both dynamics too early;
+with a corrected rule `t1`'s dynamics is training on from update 213,000.** Results below.
 
 ## What is new against yari's Stage 1 (each for a stated reason)
 | change | reason |
@@ -51,8 +51,9 @@ If a gate fails: more data or more training first.
 5. **Train** run `t1`: `scripts/chain.sh t1 tennis` runs all phases and the checks and evaluations of step 6;
    `scripts/pause.sh` pauses it (the running update is finished and saved) and the same `chain.sh` line continues
    it exactly. Each phase is `./run python scripts/train.py <phase> --run t1 --pack tennis --steps <n>
-   --until-flat`: the tokenizer and dynamics train until their held-out loss stops falling (no gain of 0.5% in
-   10,000 updates, counted only after `train.flat.min_updates`), then decay the learning rate over the last
+   --until-flat`: the tokenizer and dynamics train until their held-out loss stops falling (its average over the
+   last 50,000 updates is not 1% below the average over the 50,000 before, judged only after
+   `train.flat.min_updates`), then decay the learning rate over the last
    `decay_fraction` of the run; `--steps` is only an upper limit (tokenizer 200,000, dynamics 600,000). The agent
    phase is a fixed 15,000 updates (its held-out imitation loss is lowest there, see run `t1`). Imagination
    training has no held-out loss that measures play: 6,000 updates, judged by step 6.
@@ -121,6 +122,20 @@ Run `t2` (started 2026-12-02): t1's tokenizer and latents; dynamics 512 wide, 16
 learning-rate decay over the last 30% (t1: 20%; t1's loss fell 17% in its decay against 8% in the 100,000 updates
 before); stop rule counted from 150,000 updates. 0.22 s per update, 6.9 GB of the GPU's 8. Imagination training
 was not run on t1: its dream is not good enough to learn in.
+
+Result of `t2` (2026-12-03, 235,000 updates): held-out loss 0.0041 as t1; dream error after 2.8 s 0.129 (still
+frame 0.123), `ball_error` 0.192 against 0.196; imitation-only 31 of 200 points (15.5%); in the dream it felt
+worse than t1 to the human. Imagination training was paused at update 100.
+
+**The stop rule was wrong** (found 2026-12-03). It asked for a single held-out value 0.5% below the best so far
+within 10,000 updates; a single value is 3-4% off the trend, so one lucky low blocked it and both runs were
+called flat as soon as the minimum allowed (t1 at 213,000, t2 at 164,500). Averaged over 50,000 updates the loss
+was still falling: t1 by 3.3% per 50,000 updates, t2 by 10%. So neither run had levelled off, and t2 was cut
+off earlier and while gaining faster: "the larger model is no better" is not shown. The rule now compares the
+averages of the last two windows of 100 validations (gain under 1% per 50,000 updates ends the stable part);
+replayed on both runs' recorded losses it does not fire. `t1`'s dynamics continues from its state at 213,000 at
+the full learning rate (old results: `checks/*t1_266k*`, `dynamics.decayed-266250.pt`); t2's state at 164,500 is
+kept for the same.
 
 Fixed on the way: `play(points=n)` counted points per match, so an evaluation of an agent whose matches are
 shorter than n points never ended (t1's was stopped by hand at 527 points: 78 won; the first 200 are the result
